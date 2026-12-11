@@ -801,16 +801,58 @@
     } catch (err) { toast(err.message, 'error'); }
   });
   // ---- Price lists: supplier price vs your website price ----
+  // Each fixed-price plan has a "Your price" box. Empty = use the markup; the % is worked out from what you type.
+  const pct = (price, cost) => (cost > 0 ? ((price - cost) / cost) * 100 : 0);
   function plTable(rows, showType) {
     if (!rows.length) return '<p class="muted">The supplier returned nothing for this list.</p>';
-    return `<div class="table-scroll"><table class="tx-table compact"><thead><tr><th>ID</th><th>Name</th>${showType ? '<th>Type</th>' : ''}<th>Supplier price</th><th>Your website price</th><th>Your profit</th></tr></thead><tbody>
-      ${rows.map((p) => `<tr><td class="mono">${esc(p.id)}</td><td>${esc(p.name)}</td>${showType ? `<td>${esc(titleCase(p.category || ''))}</td>` : ''}<td>${formatNaira(p.supplierPrice)}</td><td><strong>${formatNaira(p.price)}</strong></td><td>${formatNaira(p.price - p.supplierPrice)}</td></tr>`).join('')}
+    return `<div class="table-scroll"><table class="tx-table compact pl-table"><thead><tr><th>ID</th><th>Name</th>${showType ? '<th>Type</th>' : ''}<th>Supplier price</th><th>Your price (₦)</th><th>Markup</th><th>Your profit</th></tr></thead><tbody>
+      ${rows.map((p) => {
+        const orig = p.custom || p.belowCost ? String(p.setPrice) : '';
+        return `<tr data-key="${esc(p.kind)}:${esc(p.id)}" data-cost="${p.supplierPrice}" data-markup-price="${p.markupPrice}" data-orig="${esc(orig)}">
+          <td class="mono">${esc(p.id)}</td><td>${esc(p.name)}</td>${showType ? `<td>${esc(titleCase(p.category || ''))}</td>` : ''}
+          <td>${formatNaira(p.supplierPrice)}</td>
+          <td><input class="pl-price" type="number" min="0" step="0.01" inputmode="decimal" value="${esc(orig)}" placeholder="${p.markupPrice}" aria-label="Your price for ${esc(p.name)}" />
+            <small class="pl-note">${p.belowCost ? '<span class="pl-warn">Below supplier price: markup price used</span>' : p.custom ? 'Your price' : 'Markup price'}</small></td>
+          <td class="pl-pct">${pct(p.price, p.supplierPrice).toFixed(1)}%</td>
+          <td class="pl-profit">${formatNaira(p.price - p.supplierPrice)}</td>
+        </tr>`;
+      }).join('')}
     </tbody></table></div>`;
   }
+  function plRowUpdate(tr) {
+    const cost = Number(tr.dataset.cost);
+    const typed = tr.querySelector('.pl-price').value.trim();
+    const n = Number(typed);
+    const below = typed !== '' && n < cost;
+    const price = typed === '' || below || !(n > 0) ? Number(tr.dataset.markupPrice) : n;
+    tr.querySelector('.pl-pct').textContent = `${pct(price, cost).toFixed(1)}%`;
+    tr.querySelector('.pl-profit').textContent = formatNaira(price - cost);
+    tr.querySelector('.pl-note').innerHTML = below ? '<span class="pl-warn">Below supplier price: markup price used</span>' : typed === '' ? 'Markup price' : 'Your price';
+    tr.classList.toggle('pl-changed', typed !== tr.dataset.orig);
+    const changed = document.querySelectorAll('#price-lists tr.pl-changed').length;
+    $('pl-save').disabled = !changed;
+    $('pl-save').textContent = changed ? `Save ${changed} price${changed === 1 ? '' : 's'}` : 'Save plan prices';
+  }
+  $('price-lists').addEventListener('input', (e) => { if (e.target.classList.contains('pl-price')) plRowUpdate(e.target.closest('tr')); });
+  $('pl-save').addEventListener('click', async () => {
+    const prices = {};
+    document.querySelectorAll('#price-lists tr.pl-changed').forEach((tr) => { const v = tr.querySelector('.pl-price').value.trim(); prices[tr.dataset.key] = v === '' ? null : Number(v); });
+    if (!Object.keys(prices).length) return;
+    $('pl-save').disabled = true;
+    try {
+      const r = await Api.put('/admin/pricing/plans', { prices });
+      toast(r.message);
+      if (r.warning) toast(r.warning, 'error');
+      loadPriceLists();
+    } catch (err) { toast(err.message, 'error'); $('pl-save').disabled = false; }
+  });
+
   const plBox = (title, sub, inner, open) => `<details class="pl-box" ${open ? 'open' : ''}><summary><strong>${esc(title)}</strong><small>${esc(sub)}</small></summary><div class="pl-inner">${inner}</div></details>`;
 
   async function loadPriceLists() {
     $('price-lists').innerHTML = '<p class="muted">Loading the supplier\'s lists...</p>';
+    $('pl-save').disabled = true;
+    $('pl-save').textContent = 'Save plan prices';
     try {
       const c = await Api.get('/admin/pricing/catalog');
       const m = c.markups;

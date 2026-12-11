@@ -1074,3 +1074,9 @@ textarea:focus { outline: 2px solid var(--brand); outline-offset: 0; border-colo
 @media (max-width: 700px) { .pm-fee-row { grid-template-columns: 1fr; } }
 #view-fund [hidden], #view-manualfund [hidden] { display: none !important; }
 .pm-a-on input { width: auto; margin: 0; }
+.pl-table .pl-price { width: 110px; min-width: 90px; padding: 8px 10px; }
+.pl-table .pl-note { display: block; margin-top: 3px; font-size: 0.72rem; color: var(--text-muted); white-space: nowrap; }
+.pl-table .pl-warn { color: var(--danger); white-space: normal; }
+.pl-table tr.pl-changed td { background: #FFF8E6; }
+#pl-save { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 60; box-shadow: 0 10px 30px rgba(11, 61, 43, 0.28); padding-left: 28px; padding-right: 28px; }
+#pl-save:disabled { display: none; }
