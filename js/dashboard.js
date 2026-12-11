@@ -111,6 +111,30 @@
     }
   }
 
+  // Refresh button on the wallet card: rechecks this customer's pending payments, then updates the balance.
+  $('balance-refresh').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (btn.classList.contains('spinning')) return;
+    btn.classList.add('spinning');
+    const before = Number(user.walletBalance);
+    const started = Date.now();
+    try {
+      const r = await Api.post('/wallet/refresh', {}, { quiet: true });
+      // Keep spinning at least a moment so a fast answer still feels like a check happened.
+      await new Promise((x) => setTimeout(x, Math.max(0, 700 - (Date.now() - started))));
+      if (r.user) setUser(r.user);
+      loadHomeTransactions();
+      const diff = Math.round((Number(user.walletBalance) - before) * 100) / 100;
+      if (diff > 0) toast(`${formatNaira(diff)} added. Your balance is ${formatNaira(user.walletBalance)}.`);
+      else if (r.pending) toast(`Balance is up to date. ${r.pending} payment${r.pending === 1 ? ' is' : 's are'} still waiting for confirmation.`);
+      else toast('Balance is up to date.');
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      btn.classList.remove('spinning');
+    }
+  });
+
   function setUser(u) {
     if (!u) return;
     user = u;

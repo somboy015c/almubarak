@@ -1080,3 +1080,7 @@ textarea:focus { outline: 2px solid var(--brand); outline-offset: 0; border-colo
 .pl-table tr.pl-changed td { background: #FFF8E6; }
 #pl-save { position: fixed; bottom: 24px; left: 50%; transform: translateX(-50%); z-index: 60; box-shadow: 0 10px 30px rgba(11, 61, 43, 0.28); padding-left: 28px; padding-right: 28px; }
 #pl-save:disabled { display: none; }
+
+.wallet-refresh .icon { width: 16px; height: 16px; }
+.wallet-refresh.spinning .icon { animation: wallet-spin 0.8s linear infinite; }
+@keyframes wallet-spin { to { transform: rotate(360deg); } }

@@ -32,8 +32,9 @@ const Api = (() => {
     return localStorage.getItem('almubarak_token');
   }
 
-  async function request(path, { method = 'GET', body } = {}) {
-    showLoader();
+  // quiet: true = no loading overlay (for buttons that show their own progress).
+  async function request(path, { method = 'GET', body, quiet = false } = {}) {
+    if (!quiet) showLoader();
     try {
       const headers = { 'Content-Type': 'application/json' };
       const t = token();
@@ -77,13 +78,13 @@ const Api = (() => {
 
       return data;
     } finally {
-      hideLoader();
+      if (!quiet) hideLoader();
     }
   }
 
   return {
-    get: (path) => request(path),
-    post: (path, body) => request(path, { method: 'POST', body }),
+    get: (path, opts = {}) => request(path, opts),
+    post: (path, body, opts = {}) => request(path, { method: 'POST', body, ...opts }),
     put: (path, body) => request(path, { method: 'PUT', body }),
     setSession(token, user) {
       const isNewLogin = localStorage.getItem('almubarak_token') !== token;
