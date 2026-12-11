@@ -739,7 +739,136 @@
   $('pay-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { payState.page = 1; loadPayments(false); } });
   $('pay-refresh').addEventListener('click', () => { payState.page = 1; loadPayments(true); });
   $('pay-export').addEventListener('click', () => Api.download(`/admin/flutterwave/transactions.csv?${qs(payFilters())}`, 'flutterwave-transactions.csv').catch((e) => toast(e.message, 'error')));
-  loaders.payments = () => loadPayments(false);
+
+  // =================================================== ASBIFY TRANSACTIONS (what Asbify told the server) ====
+  const asbState = { page: 1, pages: 1 };
+  let gwTab = 'asbify';
+  const setAsbRange = (daysBack) => { $('asb-to').value = ymd(Date.now()); $('asb-from').value = ymd(Date.now() - daysBack * 864e5); };
+  const asbFilters = () => ({ q: $('asb-q').value.trim(), kind: $('asb-kind').value, status: $('asb-status').value, from: $('asb-from').value, to: $('asb-to').value });
+  const ASB_STATUS = { paid: ['badge-success', 'Paid'], received: ['badge-success', 'Received'], partial: ['badge-warning', 'Part paid'], pending: ['badge-neutral', 'Not paid yet'], expired: ['badge-danger', 'Expired'], unknown: ['badge-neutral', 'Unknown'] };
+  const asbBadge = (st) => { const [c, l] = ASB_STATUS[st] || ['badge-neutral', st]; return `<span class="badge ${c}">${esc(l)}</span>`; };
+  const s1 = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+
+  async function loadAsbify(fresh) {
+    if (!$('asb-from').value) setAsbRange(6);
+    $('asb-info').textContent = fresh ? 'Rechecking unpaid checkouts with Asbify...' : 'Loading...';
+    try {
+      const r = await Api.get(`/admin/asbify/transactions?${qs({ ...asbFilters(), page: asbState.page, limit: 25, refresh: fresh ? '1' : '' })}`);
+      const s = r.stats;
+      asbState.pages = r.pages; asbState.page = r.page;
+
+      const nc = $('asb-notcredited');
+      if (s.notCredited.count > 0) {
+        nc.style.display = 'block';
+        nc.innerHTML = `<strong>${s1(s.notCredited.count, 'payment')} (${formatNaira(s.notCredited.sum)}) reached Asbify but ${s.notCredited.count === 1 ? 'was' : 'were'} not credited.</strong> Find ${s.notCredited.count === 1 ? 'it' : 'them'} below, marked "Not credited", and press <strong>Credit now</strong> (checkouts) or <strong>Credit</strong> (transfers into an account number no customer had).`;
+      } else nc.style.display = 'none';
+
+      const n = s.notices || {};
+      $('asb-stats').innerHTML =
+        statCard('Total received', formatNaira(s.received.sum), `${s1(s.received.count, 'payment')} credited or paid`) +
+        statCard('Permanent account transfers', formatNaira(s.deposits.sum), `${s1(s.deposits.count, 'transfer')} · fees kept ${formatNaira(s.deposits.fees)}`) +
+        statCard('Checkouts paid', formatNaira(s.checkouts.sum), s1(s.checkouts.count, 'checkout')) +
+        statCard('Not credited', formatNaira(s.notCredited.sum), s1(s.notCredited.count, 'payment')) +
+        statCard('Waiting for payment', formatNaira(s.waiting.sum), `${s1(s.waiting.count, 'checkout')} not paid yet`) +
+        statCard('Notices from Asbify', String((n.credited || 0) + (n.duplicate || 0) + (n.ignored || 0) + (n.checkout || 0) + (n.error || 0)),
+          `${n.duplicate || 0} repeated · ${n.ignored || 0} unmatched${n.rejected ? ` · <span style="color:var(--danger,#c33)">${n.rejected} rejected (bad signature)</span>` : ''}`);
+      $('asb-banks').innerHTML = s.byBank.length
+        ? s.byBank.map((b) => `<span class="chip" style="cursor:default;margin:0 6px 6px 0;">${esc(b.bank)}: <strong>${formatNaira(b.sum)}</strong> (${b.count})</span>`).join('')
+        : 'Nothing received in this period.';
+
+      $('asb-body').innerHTML = r.transactions.map((t) => {
+        const who = t.customerName || t.customerEmail
+          ? `${esc(t.customerName || '-')}<small>${esc(t.customerEmail)}</small>`
+          : `<span class="muted">No customer</span>`;
+        const from = t.kind === 'deposit' ? `<small>${esc([t.payer && `From ${t.payer}`, t.accountNumber && `to ${t.accountNumber}`].filter(Boolean).join(' '))}</small>` : '';
+        const site = t.website === 'credited'
+          ? '<span class="badge badge-success">Credited</span>' + (t.recordedBy ? `<small>recorded by ${esc(t.recordedBy)}</small>` : '') + (t.forOrder ? `<small>${esc(t.forOrder)}</small>` : '')
+          : t.website === 'resolved' ? `<span class="badge badge-success">Credited by hand</span>${t.resolvedBy ? `<small>${esc(t.resolvedBy)}</small>` : ''}`
+          : t.website === 'not-credited' ? `<span class="badge badge-danger">Not credited</span>${t.reason ? `<span class="asb-reason">${esc(t.reason)}</span>` : ''}`
+          : t.website === 'waiting' ? '<small>Waiting for payment</small>'
+          : '<small>Not paid</small>';
+        let action = '';
+        if (t.kind === 'checkout' && t.website !== 'credited' && t.website !== 'failed') action = `<button class="btn ${t.website === 'not-credited' ? 'btn-primary' : 'btn-soft'} btn-sm" data-asb-recheck="${esc(t.reference)}">${t.website === 'not-credited' ? 'Credit now' : 'Recheck'}</button>`;
+        if (t.noticeId && t.website === 'not-credited') action = `<button class="btn btn-primary btn-sm" data-asb-credit="${esc(t.noticeId)}" data-acct="${esc(t.accountNumber)}" data-ref="${esc(t.reference)}" data-amount="${esc(t.received)}" data-payer="${esc(t.payer)}">Credit</button>`;
+        return `<tr>
+          <td>${fmtDate(t.at)}</td>
+          <td>${t.kind === 'deposit' ? esc(t.bank) : 'Checkout'}${from}</td>
+          <td>${who}</td>
+          <td>${formatNaira(t.received)}${t.fee ? `<small>fee ${formatNaira(t.fee)} · credited ${formatNaira(t.amount)}</small>` : ''}</td>
+          <td>${asbBadge(t.asbifyStatus)}</td>
+          <td>${site}</td>
+          <td><span class="asb-ref">${esc(t.reference)}</span>${t.asbifyRef ? `<small class="asb-ref">${esc(t.asbifyRef)}</small>` : ''}</td>
+          <td>${action}</td>
+        </tr>`;
+      }).join('');
+      $('asb-empty').style.display = r.transactions.length ? 'none' : 'block';
+      $('asb-info').textContent = `${s1(r.total, 'transaction')}, ${r.range.from} to ${r.range.to}. Updated ${new Date(r.fetchedAt).toLocaleTimeString('en-NG')}.`
+        + (r.live ? '' : ' Asbify is in test mode (keys not set), so checkout statuses are not real.')
+        + (r.checkedLive ? ` ${s1(r.checkedLive, 'unpaid checkout')} checked live with Asbify.` : '');
+      renderPager('asb-pager', asbState, r.total, () => loadAsbify(false));
+    } catch (err) {
+      $('asb-info').textContent = err.message;
+      toast(err.message, 'error');
+    }
+  }
+
+  const openRecord = (v = {}) => {
+    $('asb-r-acct').value = v.acct || ''; $('asb-r-ref').value = v.ref || ''; $('asb-r-amount').value = v.amount || ''; $('asb-r-payer').value = v.payer || ''; $('asb-r-notice').value = v.notice || '';
+    $('asb-record').hidden = false;
+    $('asb-record').scrollIntoView({ behavior: 'smooth', block: 'center' });
+    (v.acct ? $('asb-r-acct') : $('asb-r-acct')).focus();
+    if (v.notice) $('asb-r-hint').textContent = 'Asbify sent this notice, but the account number did not match a customer. Check the account number against the customer\'s permanent account before crediting.';
+    else $('asb-r-hint').textContent = 'The usual permanent account fee is taken off, the same as an automatic credit.';
+  };
+  $('asb-record-open').addEventListener('click', () => ($('asb-record').hidden ? openRecord() : ($('asb-record').hidden = true)));
+  $('asb-r-cancel').addEventListener('click', () => { $('asb-record').hidden = true; });
+  $('asb-record').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = { accountNumber: $('asb-r-acct').value.trim(), reference: $('asb-r-ref').value.trim(), amount: $('asb-r-amount').value.trim(), payer: $('asb-r-payer').value.trim(), noticeId: $('asb-r-notice').value };
+    if (!confirm(`Credit ₦${body.amount} received in account ${body.accountNumber} (Asbify ref ${body.reference})?\n\nOnly do this after you have seen the transfer on your Asbify dashboard.`)) return;
+    $('asb-r-save').disabled = true;
+    try {
+      const r = await Api.post('/admin/asbify/deposits/record', body);
+      toast(r.message);
+      $('asb-record').hidden = true;
+      loadAsbify(false);
+    } catch (err) { toast(err.message, 'error'); }
+    finally { $('asb-r-save').disabled = false; }
+  });
+  $('asb-body').addEventListener('click', async (e) => {
+    const c = e.target.closest('[data-asb-credit]');
+    if (c) return openRecord({ acct: c.dataset.acct, ref: c.dataset.ref, amount: c.dataset.amount, payer: c.dataset.payer, notice: c.dataset.asbCredit });
+    const b = e.target.closest('[data-asb-recheck]');
+    if (!b) return;
+    b.disabled = true;
+    try { const r = await Api.post(`/admin/payments/${encodeURIComponent(b.dataset.asbRecheck)}/recheck`, {}); toast(r.message, r.state === 'success' ? undefined : 'error'); loadAsbify(true); }
+    catch (err) { toast(err.message, 'error'); b.disabled = false; }
+  });
+  $('asb-ranges').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-range]');
+    if (!b) return;
+    document.querySelectorAll('#asb-ranges .chip').forEach((x) => x.classList.toggle('active', x === b));
+    setAsbRange(Number(b.dataset.range));
+    asbState.page = 1; loadAsbify(false);
+  });
+  $('asb-apply').addEventListener('click', () => { document.querySelectorAll('#asb-ranges .chip').forEach((x) => x.classList.remove('active')); asbState.page = 1; loadAsbify(false); });
+  $('asb-q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { asbState.page = 1; loadAsbify(false); } });
+  ['asb-kind', 'asb-status'].forEach((id) => $(id).addEventListener('change', () => { asbState.page = 1; loadAsbify(false); }));
+  $('asb-refresh').addEventListener('click', () => { asbState.page = 1; loadAsbify(true); });
+  $('asb-export').addEventListener('click', () => Api.download(`/admin/asbify/transactions.csv?${qs(asbFilters())}`, 'asbify-transactions.csv').catch((err) => toast(err.message, 'error')));
+
+  // Asbify / Flutterwave tabs (Asbify first)
+  const flwLoaded = { done: false };
+  function showGateway(gw) {
+    gwTab = gw;
+    document.querySelectorAll('.gw-tab').forEach((t) => t.classList.toggle('active', t.dataset.gw === gw));
+    $('gw-asbify').hidden = gw !== 'asbify';
+    $('gw-flutterwave').hidden = gw !== 'flutterwave';
+    if (gw === 'asbify') loadAsbify(false);
+    else { flwLoaded.done = true; loadPayments(false); }
+  }
+  document.querySelectorAll('.gw-tab').forEach((t) => t.addEventListener('click', () => showGateway(t.dataset.gw)));
+  loaders.payments = () => showGateway(gwTab);
 
   // =================================================== AIRTIME TO CASH SETUP ====
   const A2C_LINES = ['mtn', 'airtel', 'glo', '9mobile'];
