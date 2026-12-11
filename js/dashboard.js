@@ -28,6 +28,8 @@
     if (name === 'airtime2cash') loadA2cOptions();
     if (name === 'settings') { loadSecurityStatus(); loadBanks(); }
     if (name === 'withdraw') loadWithdrawInfo();
+    if (name === 'fund') loadFundOptions();
+    if (name === 'manualfund') openManualFunding();
     window.scrollTo({ top: 0, behavior: 'smooth' });
     closeSidebar();
   }
@@ -251,11 +253,23 @@
 
   // Review -> choose how to pay -> process -> receipt. Used by every purchase.
   // submit(payWith) must call the API with { ..., payWith } and return its response.
+  // Online gateways the admin has switched on (older servers only know Flutterwave).
+  const GATEWAYS = {
+    asbify: { title: 'Bank transfer', sub: (p) => `Pay ${formatNaira(p)} into a one-time account. Confirmed automatically.` },
+    flutterwave: { title: 'Card or USSD', sub: (p) => `Pay ${formatNaira(p)} with your debit card, bank transfer or USSD (Flutterwave)` }
+  };
+  function onlineGateways() {
+    if (siteStatus && siteStatus.services.funding === false) return [];
+    if (siteStatus?.payments?.online) return siteStatus.payments.online.filter((g) => GATEWAYS[g]);
+    return ['flutterwave'];
+  }
+
   function confirmPurchase({ title, rows, price, submit, onDone, onNeedFunds }) {
     const balance = Number(user.walletBalance);
     const short = balance < price;
-    const cardOk = !siteStatus || siteStatus.services.funding !== false;
-    const defaultMethod = short ? (cardOk ? 'flutterwave' : '') : 'wallet';
+    const online = onlineGateways();
+    const cardOk = online.length > 0;
+    const defaultMethod = short ? (online[0] || '') : 'wallet';
     modalRoot.dataset.locked = '';
     openModal(`
       <h3 class="rcpt-title">${esc(title)}</h3>
@@ -269,10 +283,10 @@
           <input type="radio" name="paywith" value="wallet" ${short ? 'disabled' : ''} ${defaultMethod === 'wallet' ? 'checked' : ''} />
           <span class="pm-body"><strong>Wallet</strong><small>${short ? `Balance ${formatNaira(balance)}: not enough for this purchase` : `Balance ${formatNaira(balance)}`}</small></span>
         </label>
-        ${cardOk ? `<label class="pay-method">
-          <input type="radio" name="paywith" value="flutterwave" ${defaultMethod === 'flutterwave' ? 'checked' : ''} />
-          <span class="pm-body"><strong>Card, bank transfer or USSD</strong><small>Pay ${formatNaira(price)} securely with Flutterwave</small></span>
-        </label>` : ''}
+        ${online.map((g) => `<label class="pay-method">
+          <input type="radio" name="paywith" value="${g}" ${defaultMethod === g ? 'checked' : ''} />
+          <span class="pm-body"><strong>${GATEWAYS[g].title}</strong><small>${esc(GATEWAYS[g].sub(price))}</small></span>
+        </label>`).join('')}
       </div>
       ${short && !cardOk ? `<div class="notice-box">Your wallet balance is too low for this purchase. <button type="button" id="cp-fund">Fund wallet</button></div>` : ''}
       <div class="modal-actions">
@@ -288,34 +302,18 @@
       const payWith = chosen.value;
       const btn = $('cp-confirm');
       btn.disabled = true;
-      btn.textContent = payWith === 'flutterwave' ? 'Opening payment...' : 'Processing...';
+      btn.textContent = payWith !== 'wallet' ? 'Opening payment...' : 'Processing...';
       modalRoot.dataset.locked = '1'; // can't dismiss mid-payment
       try {
         const data = await submit(payWith);
 
         if (data.checkout) {
-          // Pay-with-Flutterwave: go to the secure checkout; the order runs once payment is confirmed.
-          localStorage.setItem('pending_funding_ref', data.reference);
-          if (data.mock) {
-            const v = await Api.post('/wallet/fund/verify', { reference: data.reference });
-            localStorage.removeItem('pending_funding_ref');
-            setUser(v.user);
-            if (v.order) receiptFromOrder(v.order);
-            onDone?.();
-            loadHomeTransactions();
-            return;
-          }
-          if (window.AppPay) {
-            // Android app: pay inside the app and show the result there.
-            localStorage.removeItem('pending_funding_ref');
-            closeModal();
-            const v = await window.AppPay.pay(data, { title, amount: price, rows: [['Service', title], ...rows] });
-            if (v?.user) setUser(v.user);
-            onDone?.();
-            loadHomeTransactions();
-            return;
-          }
-          location.href = data.authorization_url;
+          // Pay online: the payment screen opens the gateway, then the order runs once the money is confirmed.
+          closeModal();
+          const v = await PayFlow.pay(data, { title, amount: price, rows: [['Service', title], ...rows] });
+          if (v?.user) setUser(v.user);
+          onDone?.();
+          loadHomeTransactions();
           return;
         }
 
@@ -816,34 +814,144 @@
     });
   });
 
-  // ---- Fund wallet (Flutterwave) ----
+  // ---- Fund wallet: permanent accounts, pay online, manual funding ----
+  let fundOptions = null;
+  const ICON_BANK = '<svg class="icon" viewBox="0 0 24 24"><path d="M3 21h18"/><path d="M5 21V10"/><path d="M19 21V10"/><path d="M9 21v-6h6v6"/><path d="M12 3 3 9h18z"/></svg>';
+  const ICON_COPY = '<svg class="icon" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>';
+  const acctHtml = (a, tag) => `
+    <div class="acct">
+      <span class="acct-ic">${ICON_BANK}</span>
+      <span class="acct-main">
+        <span class="acct-bank">${esc(a.bankName)}${tag ? `<span class="acct-tag">${esc(tag)}</span>` : ''}</span>
+        <span class="acct-num">${esc(a.accountNumber)}</span>
+        <span class="acct-name">${esc(a.accountName)}</span>
+      </span>
+      <button type="button" class="acct-copy" data-copy-acct="${esc(a.accountNumber)}" aria-label="Copy account number">${ICON_COPY}</button>
+    </div>`;
+
+  async function copyText(text, what) {
+    try { await navigator.clipboard.writeText(text); toast(`${what} copied.`); }
+    catch (e) { toast(text); }
+  }
+  document.addEventListener('click', (e) => {
+    const b = e.target.closest('[data-copy-acct]');
+    if (b) copyText(b.dataset.copyAcct, 'Account number');
+  });
+
+  function renderFund() {
+    const o = fundOptions;
+    const r = o.reserved;
+    $('fund-reserved').hidden = !r;
+    if (r) {
+      $('fund-reserved-list').innerHTML = r.accounts.map((a) => acctHtml(a)).join('') +
+        r.pending.map((bank) => `<div class="acct loading"><span class="acct-ic">${ICON_BANK}</span><span class="acct-main"><span class="acct-bank">${esc(bank)}</span><span class="acct-num">Being set up. Check back shortly.</span></span></div>`).join('');
+      const f = r.fee || {};
+      const parts = [];
+      if (f.percent) parts.push(`${f.percent}%`);
+      if (f.flat) parts.push(formatNaira(f.flat));
+      $('fund-reserved-note').textContent = parts.length
+        ? `A fee of ${parts.join(' + ')}${f.cap ? ` (at most ${formatNaira(f.cap)})` : ''} is taken from each transfer.`
+        : 'No fee: the full amount you send is added to your wallet.';
+    }
+    const online = o.online.filter((g) => GATEWAYS[g]);
+    $('fund-form').hidden = !online.length;
+    if (online.length) {
+      const chosen = document.querySelector('input[name="fundgw"]:checked')?.value;
+      const amount = Number($('fund-amount').value) || 0;
+      $('fund-gateways').innerHTML = online.map((g, i) => `<label class="pay-method">
+          <input type="radio" name="fundgw" value="${g}" ${(chosen ? chosen === g : i === 0) ? 'checked' : ''} />
+          <span class="pm-body"><strong>${GATEWAYS[g].title}</strong><small>${esc(GATEWAYS[g].sub(amount).replace(/^Pay ₦0\.00 /, 'Pay '))}</small></span>
+        </label>`).join('');
+    }
+    $('fund-manual-open').hidden = !o.manual;
+    $('fund-empty').hidden = !!(r || online.length || o.manual);
+  }
+
+  async function loadFundOptions() {
+    try {
+      fundOptions = await Api.get('/wallet/options');
+      renderFund();
+    } catch (err) {
+      // Older server without /wallet/options: online payment with Flutterwave only.
+      fundOptions = { online: onlineGateways(), reserved: null, manual: null };
+      renderFund();
+    }
+  }
+  $('fund-amount').addEventListener('input', () => fundOptions && renderFund());
+  $('fund-chips').addEventListener('click', () => setTimeout(() => fundOptions && renderFund()));
+  $('fund-manual-open').addEventListener('click', () => showView('manualfund'));
+
   $('fund-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type="submit"]');
+    const gateway = document.querySelector('input[name="fundgw"]:checked')?.value;
+    btn.disabled = true;
+    try {
+      const amount = Number($('fund-amount').value);
+      const init = await Api.post('/wallet/fund/initialize', { amount, gateway });
+      const v = await PayFlow.pay(init, { title: 'Fund wallet', amount, rows: [['Service', 'Wallet funding']] });
+      if (v?.user) setUser(v.user);
+      if (v?.state === 'success') { e.target.reset(); renderFund(); }
+      loadHomeTransactions();
+    } catch (err) {
+      toast(err.message, 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  // ---- Manual bank funding ----
+  const ICON_INFO = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></svg>';
+  async function openManualFunding() {
+    if (!fundOptions) await loadFundOptions();
+    const m = fundOptions?.manual;
+    if (!m) { toast('Manual funding is currently unavailable.', 'error'); showView('fund'); return; }
+    $('mf-instructions').innerHTML = `${ICON_INFO}<span>${esc(m.instructions)}</span>`;
+    $('mf-instructions').hidden = !m.instructions;
+    $('mf-fee').innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"/><path d="M5 21V10"/><path d="M19 21V10"/><path d="M9 21v-6h6v6"/><path d="M12 3 3 9h18z"/></svg><span>${esc(m.feeNote)}</span>`;
+    $('mf-fee').hidden = !m.feeNote;
+    $('mf-accounts').innerHTML = m.accounts.length ? m.accounts.map((a) => acctHtml(a, 'Manual bank')).join('') : '<p class="muted">No bank accounts have been added yet.</p>';
+    $('mf-account').innerHTML = m.accounts.map((a) => `<option value="${esc(a.id)}">${esc(a.bankName)} · ${esc(a.accountNumber)}</option>`).join('');
+    $('mf-amount').min = m.minAmount;
+    $('mf-amount').placeholder = `At least ${formatNaira(m.minAmount)}`;
+    if (!$('mf-sender').value) $('mf-sender').value = user.fullName || '';
+    setWhatsApp(null);
+    loadMyNotices();
+  }
+  function setWhatsApp(notice) {
+    const wa = fundOptions?.manual?.whatsapp;
+    $('mf-wa').hidden = !wa;
+    if (!wa) return;
+    const text = notice
+      ? `Hello, I sent ${formatNaira(notice.amount)} to your ${notice.bankName} account for my Elmubarak wallet (${user.email}). Notice reference: ${notice.reference}. Here is my receipt:`
+      : `Hello, I made a transfer to fund my Elmubarak wallet (${user.email}). Here is my receipt:`;
+    $('mf-wa').href = `https://wa.me/${wa}?text=${encodeURIComponent(text)}`;
+  }
+  async function loadMyNotices() {
+    try {
+      const { notices } = await Api.get('/wallet/fund/manual');
+      const label = { pending: ['badge-neutral', 'waiting'], success: ['badge-success', 'approved'], failed: ['badge-danger', 'not approved'] };
+      $('mf-notices').innerHTML = notices.map((n) => `
+        <div class="mf-notice">
+          <strong>${formatNaira(n.amountCredited ?? n.amount)}</strong>
+          <span class="badge ${label[n.status][0]}">${label[n.status][1]}</span>
+          <small>${esc(n.bankName)} · from ${esc(n.senderName)}</small>
+          <small style="text-align:right;">${new Date(n.createdAt).toLocaleDateString('en-NG')}</small>
+          ${n.status === 'failed' && n.adminNote ? `<span class="mf-reason">${esc(n.adminNote)}</span>` : ''}
+        </div>`).join('');
+      $('mf-notices-empty').style.display = notices.length ? 'none' : 'block';
+    } catch (err) { /* list is optional */ }
+  }
+  $('mf-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const btn = e.target.querySelector('button[type="submit"]');
     btn.disabled = true;
     try {
-      const amount = $('fund-amount').value;
-      const init = await Api.post('/wallet/fund/initialize', { amount });
-
-      if (init.mock) {
-        const verify = await Api.post('/wallet/fund/verify', { reference: init.reference });
-        setUser(verify.user);
-        toast('Wallet funded successfully.');
-        e.target.reset();
-        loadHomeTransactions();
-      } else if (window.AppPay) {
-        // Android app: pay inside the app and show the result there.
-        const v = await window.AppPay.pay(init, { title: 'Fund wallet', amount: Number(amount), rows: [['Service', 'Wallet funding']] });
-        if (v?.user) setUser(v.user);
-        if (v?.state === 'success') e.target.reset();
-        loadHomeTransactions();
-      } else if (init.authorization_url) {
-        // Send the customer to Flutterwave's secure checkout. They come back to
-        // dashboard.html?tx_ref=...&status=..., handled by checkPendingFunding().
-        localStorage.setItem('pending_funding_ref', init.reference);
-        location.href = init.authorization_url;
-        return;
-      }
+      const r = await Api.post('/wallet/fund/manual', { accountId: $('mf-account').value, amount: Number($('mf-amount').value), senderName: $('mf-sender').value.trim() });
+      toast(r.message);
+      $('mf-amount').value = '';
+      setWhatsApp(r.notice);
+      loadMyNotices();
     } catch (err) {
       toast(err.message, 'error');
     } finally {
@@ -875,9 +983,9 @@
 
   async function checkPendingFunding() {
     const params = new URLSearchParams(location.search);
-    const ref = params.get('tx_ref') || localStorage.getItem('pending_funding_ref');
+    const ref = params.get('tx_ref') || params.get('ref') || localStorage.getItem('pending_funding_ref');
     const status = params.get('status');
-    if (params.has('tx_ref') || params.has('status') || params.has('fund')) {
+    if (params.has('tx_ref') || params.has('status') || params.has('fund') || params.has('ref')) {
       history.replaceState({}, '', location.pathname); // tidy the URL
     }
     if (!ref) return;

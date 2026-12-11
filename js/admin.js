@@ -492,6 +492,144 @@
   });
   loaders.withdrawals = loadWithdrawals;
 
+  // =================================================== PAYMENT METHODS ====
+  const PM_LABELS = {
+    asbify: ['Asbify checkout', 'Customers pay by bank transfer into a one-time account. Main gateway: shown first.'],
+    flutterwave: ['Flutterwave', 'Card, bank transfer and USSD.'],
+    reserved: ['Permanent accounts (Asbify)', 'Each customer gets their own bank account number. Transfers are added to their wallet automatically.'],
+    manual: ['Manual bank funding', 'Customers transfer to your bank account and send a notice for you to approve.']
+  };
+  let pm = null;
+
+  function pmFeeExample() {
+    const p = Number($('pm-fee-percent').value) || 0, fl = Number($('pm-fee-flat').value) || 0, cap = Number($('pm-fee-cap').value) || 0;
+    const fee = (amt) => { let f = (amt * p) / 100 + fl; if (cap > 0) f = Math.min(f, cap); return Math.min(f, amt); };
+    $('pm-fee-example').textContent = p || fl
+      ? `Example: a ₦5,000 transfer credits ${formatNaira(5000 - fee(5000))}; ₦50,000 credits ${formatNaira(50000 - fee(50000))}.`
+      : 'No fee: customers get the full amount they send.';
+  }
+
+  function pmAccountRow(a = {}) {
+    return `<div class="pm-acct" data-id="${esc(a.id || '')}">
+      <input class="pm-a-bank" placeholder="Bank name (e.g. Moniepoint)" value="${esc(a.bankName || '')}" maxlength="60" />
+      <input class="pm-a-name" placeholder="Account name" value="${esc(a.accountName || '')}" maxlength="100" />
+      <input class="pm-a-num" placeholder="10-digit account number" value="${esc(a.accountNumber || '')}" inputmode="numeric" maxlength="10" />
+      <label class="pm-a-on"><input type="checkbox" ${a.on === false ? '' : 'checked'} /> Show</label>
+      <button type="button" class="btn btn-sm btn-soft pm-a-remove">Remove</button>
+    </div>`;
+  }
+
+  function renderPaymentMethods() {
+    const s = pm.setup;
+    const warn = [];
+    if (!pm.fundingOn) warn.push('Wallet funding is switched off under <strong>Services &amp; plans</strong>, so no method is shown to customers.');
+    if (!s.live) warn.push('PROVIDER_MODE is not <strong>live</strong>: payments are simulated.');
+    if ((pm.methods.asbify || pm.methods.reserved) && !s.asbifySecret) warn.push('<strong>ASBIFY_SECRET_KEY</strong> is not set on the server.');
+    if (pm.methods.asbify && !s.asbifyPublic) warn.push('<strong>ASBIFY_PUBLIC_KEY</strong> is not set on the server.');
+    if (pm.methods.flutterwave && !s.flutterwave) warn.push('<strong>FLW_SECRET_KEY</strong> is not set on the server.');
+    if (!s.apiPublicUrl) warn.push('<strong>API_PUBLIC_URL</strong> is not set, so permanent accounts cannot be created.');
+    $('pm-setup').style.display = 'block';
+    $('pm-setup').innerHTML = (warn.length ? `<strong>Check before going live:</strong><ul style="margin:6px 0 10px 18px;padding:0;">${warn.map((w) => `<li>${w}</li>`).join('')}</ul>` : '') +
+      (s.asbifyWebhook ? `Asbify webhook URL: <span class="mono">${esc(s.asbifyWebhook)}</span> <button type="button" class="btn btn-sm btn-soft" data-copy-text="${esc(s.asbifyWebhook)}">Copy</button>` : '');
+
+    $('pm-methods').innerHTML = Object.keys(PM_LABELS).map((k) => `
+      <label class="switch-row"><span><strong>${PM_LABELS[k][0]}</strong><small>${PM_LABELS[k][1]}</small></span>
+        <span class="switch"><input type="checkbox" data-pm-method="${k}" ${pm.methods[k] ? 'checked' : ''} /><span class="slider"></span></span></label>`).join('');
+    $('pm-banks').innerHTML = Object.keys(pm.bankNames).map((k) => `
+      <label class="switch-row"><span><strong>${esc(pm.bankNames[k])}</strong></span>
+        <span class="switch"><input type="checkbox" data-pm-bank="${k}" ${pm.reservedBanks[k] ? 'checked' : ''} /><span class="slider"></span></span></label>`).join('');
+    $('pm-with-accounts').textContent = `${pm.withAccounts} customer${pm.withAccounts === 1 ? ' has' : 's have'} accounts so far.`;
+    $('pm-fee-percent').value = pm.reservedFee.percent;
+    $('pm-fee-flat').value = pm.reservedFee.flat;
+    $('pm-fee-cap').value = pm.reservedFee.cap;
+    pmFeeExample();
+
+    const m = pm.manual;
+    $('pm-accounts').innerHTML = m.accounts.length ? m.accounts.map(pmAccountRow).join('') : pmAccountRow();
+    $('pm-instructions').value = m.instructions || '';
+    $('pm-feenote').value = m.feeNote || '';
+    $('pm-whatsapp').value = m.whatsapp || '';
+    $('pm-min').value = m.minAmount || 1000;
+    const badgeEl = $('mf-pending-badge');
+    badgeEl.textContent = pm.pendingManual;
+    badgeEl.style.display = pm.pendingManual ? '' : 'none';
+  }
+
+  async function loadPaymentMethods() {
+    try { pm = await Api.get('/admin/payment-settings'); renderPaymentMethods(); }
+    catch (err) { toast(err.message, 'error'); }
+  }
+  async function savePayments(body, okMsg) {
+    try { const r = await Api.put('/admin/payment-settings', body); toast(okMsg || r.message); await loadPaymentMethods(); }
+    catch (err) { toast(err.message, 'error'); loadPaymentMethods(); }
+  }
+  $('view-paymethods').addEventListener('change', (e) => {
+    const t = e.target;
+    if (t.dataset.pmMethod) savePayments({ methods: { [t.dataset.pmMethod]: t.checked } }, `${PM_LABELS[t.dataset.pmMethod][0]} turned ${t.checked ? 'on' : 'off'}.`);
+    if (t.dataset.pmBank) savePayments({ reservedBanks: { [t.dataset.pmBank]: t.checked } }, `${pm.bankNames[t.dataset.pmBank]} accounts turned ${t.checked ? 'on' : 'off'}.`);
+  });
+  ['pm-fee-percent', 'pm-fee-flat', 'pm-fee-cap'].forEach((id) => $(id).addEventListener('input', pmFeeExample));
+  $('pm-fee-save').addEventListener('click', () => savePayments({ reservedFee: { percent: $('pm-fee-percent').value, flat: $('pm-fee-flat').value, cap: $('pm-fee-cap').value } }, 'Fee saved.'));
+  $('pm-add-account').addEventListener('click', () => $('pm-accounts').insertAdjacentHTML('beforeend', pmAccountRow()));
+  $('pm-accounts').addEventListener('click', (e) => { if (e.target.closest('.pm-a-remove')) e.target.closest('.pm-acct').remove(); });
+  $('view-paymethods').addEventListener('click', async (e) => {
+    const c = e.target.closest('[data-copy-text]');
+    if (c) { try { await navigator.clipboard.writeText(c.dataset.copyText); toast('Copied.'); } catch (err) { toast(c.dataset.copyText); } }
+  });
+  $('pm-manual-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    const accounts = [...document.querySelectorAll('#pm-accounts .pm-acct')]
+      .map((row) => ({ id: row.dataset.id || undefined, bankName: row.querySelector('.pm-a-bank').value.trim(), accountName: row.querySelector('.pm-a-name').value.trim(), accountNumber: row.querySelector('.pm-a-num').value.trim(), on: row.querySelector('.pm-a-on input').checked }))
+      .filter((a) => a.bankName || a.accountName || a.accountNumber);
+    savePayments({ manual: { accounts, instructions: $('pm-instructions').value, feeNote: $('pm-feenote').value, whatsapp: $('pm-whatsapp').value, minAmount: $('pm-min').value } }, 'Manual funding saved.');
+  });
+  loaders.paymethods = loadPaymentMethods;
+
+  // ---- Manual funding notices ----
+  async function loadManualFunding() {
+    try {
+      const status = $('mfa-status').value;
+      const { notices } = await Api.get(`/admin/manual-funding${status ? `?status=${status}` : ''}`);
+      $('mfa-body').innerHTML = notices.map((n) => `
+        <tr>
+          <td>${esc(n.userName)}<small>${esc(n.userEmail)}${n.userPhone ? ` · ${esc(n.userPhone)}` : ''}</small></td>
+          <td><strong>${formatNaira(n.amount)}</strong>${n.amountCredited != null && n.amountCredited !== n.amount ? `<small>Credited ${formatNaira(n.amountCredited)}</small>` : ''}</td>
+          <td>${esc(n.toAccount?.bankName || '')}<small class="mono">${esc(n.toAccount?.accountNumber || '')}</small></td>
+          <td>${esc(n.senderName)}<small class="mono">${esc(n.reference)}</small></td>
+          <td>${badge(n.status === 'pending' ? 'waiting' : n.status === 'success' ? 'success' : 'failed')}${n.adminNote ? `<small>${esc(n.adminNote)}</small>` : ''}${n.reviewedBy?.email ? `<small>by ${esc(n.reviewedBy.email)}</small>` : ''}</td>
+          <td>${fmtDate(n.createdAt)}</td>
+          <td>${n.status === 'pending' ? `<button class="btn btn-accent btn-sm" data-mf="approve" data-ref="${esc(n.reference)}" data-amount="${n.amount}">Approve</button> <button class="btn btn-soft btn-sm" data-mf="reject" data-ref="${esc(n.reference)}">Reject</button>` : ''}</td>
+        </tr>`).join('');
+      $('mfa-empty').style.display = notices.length ? 'none' : 'block';
+      const pending = status === 'pending' ? notices.length : notices.filter((n) => n.status === 'pending').length;
+      if (status === 'pending' || status === '') { $('mf-pending-badge').textContent = pending; $('mf-pending-badge').style.display = pending ? '' : 'none'; }
+    } catch (err) { toast(err.message, 'error'); }
+  }
+  $('mfa-status').addEventListener('change', loadManualFunding);
+  $('mfa-body').addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-mf]');
+    if (!b) return;
+    let body;
+    if (b.dataset.mf === 'approve') {
+      const amount = prompt('Check your bank first. Amount you actually received (₦). This is added to the customer\'s wallet:', b.dataset.amount);
+      if (amount === null) return;
+      const note = prompt('Note for the customer (optional):', '');
+      if (note === null) return;
+      body = { amount, note };
+    } else {
+      const note = prompt('Why are you rejecting it? The customer sees this:', 'We have not received this payment.');
+      if (note === null) return;
+      body = { note };
+    }
+    b.disabled = true;
+    try { const r = await Api.post(`/admin/manual-funding/${encodeURIComponent(b.dataset.ref)}/${b.dataset.mf}`, body); toast(r.message); }
+    catch (err) { toast(err.message, 'error'); }
+    loadManualFunding();
+  });
+  loaders.manualfunding = loadManualFunding;
+  // Show the waiting count in the menu as soon as the admin panel opens.
+  Api.get('/admin/payment-settings').then((r) => { pm = r; $('mf-pending-badge').textContent = r.pendingManual; $('mf-pending-badge').style.display = r.pendingManual ? '' : 'none'; }).catch(() => {});
+
   // =================================================== AIRTIME TO CASH ====
   async function loadA2C() {
     try {

@@ -1023,3 +1023,54 @@ textarea:focus { outline: 2px solid var(--brand); outline-offset: 0; border-colo
 .otp-dot { margin: 0 6px; }
 .otp-hint { color: var(--text-muted); font-size: 0.8rem; margin-top: 14px; }
 @media (max-width: 380px) { .otp-row { gap: 6px; } .otp-box { height: 52px; font-size: 1.4rem; } }
+
+/* ===== Fund wallet: permanent accounts, pay online, manual funding ===== */
+.fund-block { margin-bottom: 22px; }
+.fund-h { font-size: 1rem; margin: 22px 0 6px; color: var(--ink); }
+.fund-sub { margin: 0 0 12px; font-size: 0.86rem; }
+.acct-list { display: flex; flex-direction: column; gap: 10px; }
+.acct { display: flex; align-items: center; gap: 14px; padding: 14px 16px; background: var(--paper-raised); border: 1px solid var(--line); border-radius: var(--radius-md); min-width: 0; }
+.acct-ic { flex: none; width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: var(--ink); color: #fff; }
+.acct-ic .icon { stroke: #fff; width: 22px; height: 22px; }
+.acct-main { flex: 1; min-width: 0; }
+.acct-bank { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-weight: 600; color: var(--ink); font-size: 0.92rem; }
+.acct-tag { font-size: 0.68rem; font-weight: 600; padding: 3px 8px; border-radius: 20px; background: #EDF3F0; color: var(--text-muted); }
+.acct-num { font-family: var(--font-display); font-weight: 700; font-size: 1.18rem; letter-spacing: 0.04em; color: var(--text); margin-top: 2px; }
+.acct-name { font-size: 0.78rem; color: var(--text-muted); overflow-wrap: anywhere; }
+.acct-copy { flex: none; width: 44px; height: 44px; border: 0; border-radius: 12px; background: #EDF3F0; color: var(--ink); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.acct-copy .icon { width: 20px; height: 20px; }
+.acct-copy:active { background: var(--brand-tint); }
+.acct.loading .acct-num { color: var(--text-muted); font-size: 0.9rem; letter-spacing: 0; font-family: var(--font-body); font-weight: 500; }
+.pay-method .pm-body small { overflow-wrap: anywhere; }
+.fund-link { display: flex; align-items: center; gap: 14px; width: 100%; margin-top: 16px; padding: 16px; text-align: left; border: 1px solid var(--line); cursor: pointer; font: inherit; color: inherit; }
+.fund-link-ic { flex: none; width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; background: var(--brand-tint); color: var(--brand); }
+.fund-link-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.fund-link-text strong { color: var(--ink); }
+.fund-link-text small { color: var(--text-muted); font-size: 0.8rem; }
+.fund-link-arrow { flex: none; color: var(--text-muted); }
+.mf-info, .mf-fee { display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: var(--radius-md); font-size: 0.86rem; line-height: 1.5; margin-bottom: 12px; }
+.mf-info { background: #EEF1EF; border: 1px solid #CDD6D1; color: var(--text); }
+.mf-fee { background: #FCEEE6; border: 1px solid #F2C9B3; color: #6A3A20; }
+.mf-info svg, .mf-fee svg { flex: none; width: 22px; height: 22px; margin-top: 1px; }
+.mf-card { margin-bottom: 14px; }
+.mf-wa { display: flex; align-items: center; gap: 12px; margin-top: 14px; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-md); text-decoration: none; color: var(--text); }
+.mf-wa span:last-child { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mf-wa strong { color: var(--ink); }
+.mf-wa small { color: var(--text-muted); font-size: 0.8rem; }
+.mf-wa-ic { flex: none; width: 44px; height: 44px; border-radius: 12px; background: #fff; border: 1px solid var(--line); display: flex; align-items: center; justify-content: center; color: #25D366; }
+.mf-wa-ic svg { width: 26px; height: 26px; }
+.mf-notice { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 14px; padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.mf-notice:last-child { border-bottom: 0; }
+.mf-notice strong { color: var(--ink); white-space: nowrap; }
+.mf-notice small { color: var(--text-muted); font-size: 0.78rem; overflow-wrap: anywhere; }
+.mf-notice .badge { justify-self: end; white-space: nowrap; }
+.mf-notice .mf-reason { grid-column: 1 / -1; color: var(--danger); font-size: 0.8rem; }
+.pm-fee-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.pm-fee-row .field { margin-bottom: 0; }
+.pm-acct { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "bank num" "name name" "on remove"; gap: 8px; align-items: center; padding: 12px; margin-bottom: 10px; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.pm-a-bank { grid-area: bank; } .pm-a-num { grid-area: num; } .pm-a-name { grid-area: name; }
+.pm-a-on { grid-area: on; display: flex; align-items: center; gap: 6px; font-size: 0.85rem; white-space: nowrap; }
+.pm-a-remove { grid-area: remove; justify-self: end; }
+@media (max-width: 700px) { .pm-fee-row { grid-template-columns: 1fr; } }
+#view-fund [hidden], #view-manualfund [hidden] { display: none !important; }
+.pm-a-on input { width: auto; margin: 0; }

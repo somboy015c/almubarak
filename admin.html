@@ -7,7 +7,7 @@
 <link rel="icon" type="image/png" href="assets/favicon.png" />
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/style.css?v=20261027" />
+<link rel="stylesheet" href="css/style.css?v=20261210" />
 </head>
 <body>
 <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
@@ -30,6 +30,8 @@
     <button class="nav-item" data-view="payments"><svg class="icon" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><line x1="2" y1="10" x2="22" y2="10"/></svg>Flutterwave transactions</button>
     <button class="nav-item" data-view="users"><svg class="icon" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 00-4-4H5a4 4 0 00-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 00-3-3.87"/><path d="M16 3.13a4 4 0 010 7.75"/></svg>Users</button>
     <button class="nav-item" data-view="services"><svg class="icon" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></svg>Services &amp; plans</button>
+    <button class="nav-item" data-view="paymethods"><svg class="icon" viewBox="0 0 24 24"><path d="M3 21h18"/><path d="M5 21V10"/><path d="M19 21V10"/><path d="M9 21v-6h6v6"/><path d="M12 3 3 9h18z"/></svg>Payment methods</button>
+    <button class="nav-item" data-view="manualfunding"><svg class="icon" viewBox="0 0 24 24"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>Manual funding <span class="badge badge-danger" id="mf-pending-badge" style="display:none;margin-left:auto;"></span></button>
     <button class="nav-item" data-view="withdrawals"><svg class="icon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/></svg>Withdrawals</button>
     <button class="nav-item" data-view="airtime2cash"><svg class="icon" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M9 20h6"/></svg>Airtime to cash</button>
     <button class="nav-item" data-view="a2csetup"><svg class="icon" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M9 20h6"/><path d="M12 7v6M9.5 10.5l2.5 2.5 2.5-2.5"/></svg>Airtime to cash setup</button>
@@ -253,6 +255,56 @@
         </div>
       </section>
 
+      <!-- PAYMENT METHODS -->
+      <section class="view" id="view-paymethods">
+        <h2>Payment methods</h2>
+        <p class="muted">Choose how customers can add money to their wallet and pay at checkout. Changes take effect within a few seconds. Switching a method off hides it; money already on its way is still credited.</p>
+        <div class="callout-note" id="pm-setup" style="display:none;"></div>
+
+        <h3>Methods</h3>
+        <div class="card form-card switch-list" id="pm-methods"></div>
+
+        <h3>Permanent accounts</h3>
+        <p class="muted">Every customer gets their own account number at each bank you switch on (created the first time they open Fund wallet). <span id="pm-with-accounts"></span></p>
+        <div class="card form-card">
+          <div class="switch-list" id="pm-banks"></div>
+          <h4 style="margin:18px 0 6px;">Fee on each deposit</h4>
+          <p class="field-hint" style="margin-top:0;">Taken from the amount the customer sends. Leave all at 0 to credit the full amount.</p>
+          <div class="pm-fee-row">
+            <div class="field"><label for="pm-fee-percent">Percent (%)</label><input id="pm-fee-percent" type="number" min="0" max="10" step="0.01" /></div>
+            <div class="field"><label for="pm-fee-flat">Flat (₦)</label><input id="pm-fee-flat" type="number" min="0" max="1000" step="1" /></div>
+            <div class="field"><label for="pm-fee-cap">Maximum (₦, 0 = none)</label><input id="pm-fee-cap" type="number" min="0" max="5000" step="1" /></div>
+          </div>
+          <p class="field-hint" id="pm-fee-example"></p>
+          <button type="button" class="btn btn-accent btn-block" id="pm-fee-save">Save fee</button>
+        </div>
+
+        <h3>Manual bank funding</h3>
+        <form class="card form-card" id="pm-manual-form">
+          <div class="field"><label>Your bank accounts</label><div id="pm-accounts"></div>
+            <button type="button" class="btn btn-soft btn-sm" id="pm-add-account" style="margin-top:8px;">+ Add bank account</button></div>
+          <div class="field"><label for="pm-instructions">Instructions shown to customers</label><textarea id="pm-instructions" rows="3" maxlength="500"></textarea></div>
+          <div class="field"><label for="pm-feenote">Fee note (orange box)</label><textarea id="pm-feenote" rows="2" maxlength="300"></textarea></div>
+          <div class="field"><label for="pm-whatsapp">WhatsApp number for receipts</label><input id="pm-whatsapp" type="tel" placeholder="e.g. 2348147272610 (leave empty to hide the button)" /></div>
+          <div class="field"><label for="pm-min">Smallest amount (₦)</label><input id="pm-min" type="number" min="100" step="1" /></div>
+          <button class="btn btn-accent btn-block" type="submit">Save manual funding</button>
+        </form>
+      </section>
+
+      <!-- MANUAL FUNDING NOTICES -->
+      <section class="view" id="view-manualfunding">
+        <h2>Manual funding notices</h2>
+        <p class="muted">Customers who paid into your bank account. Check your bank app first. <strong>Approve</strong> adds the amount you actually received to their wallet; <strong>Reject</strong> tells them why.</p>
+        <div class="filters"><select id="mfa-status"><option value="">All</option><option value="pending" selected>Waiting</option><option value="success">Approved</option><option value="failed">Rejected</option></select></div>
+        <div class="card table-card">
+          <div class="table-scroll"><table class="tx-table" id="mfa-table">
+            <thead><tr><th>Customer</th><th>Amount</th><th>Paid into</th><th>Sent from</th><th>Status</th><th>Sent</th><th>Action</th></tr></thead>
+            <tbody id="mfa-body"></tbody>
+          </table></div>
+          <div class="empty-state" id="mfa-empty" style="display:none;">No notices.</div>
+        </div>
+      </section>
+
       <!-- WITHDRAWALS -->
       <section class="view" id="view-withdrawals">
         <h2>Withdrawal requests</h2>
@@ -406,12 +458,12 @@
 
 <div class="modal-backdrop" id="modal-root" style="display:none;"><div class="modal wide-modal" id="modal-box" role="dialog" aria-modal="true"></div></div>
 
-<script src="js/config.js?v=20261027"></script>
-<script src="js/api.js?v=20261027"></script>
-<script src="js/admin.js?v=20261027"></script>
+<script src="js/config.js?v=20261210"></script>
+<script src="js/api.js?v=20261210"></script>
+<script src="js/admin.js?v=20261210"></script>
 <a href="https://wa.me/2348147272610?text=Hi%2C%20I%20need%20help%20with%20my%20Elmubarak%20Digital%20Hub%20account" target="_blank" rel="noopener" class="whatsapp-float-btn" aria-label="Chat with us on WhatsApp">
   <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.39 1.26 4.81L2 22l5.42-1.35a9.87 9.87 0 004.62 1.15h.01c5.46 0 9.9-4.45 9.9-9.91C21.95 6.45 17.5 2 12.04 2zm5.8 14.11c-.24.68-1.4 1.3-1.93 1.37-.5.07-1.12.1-1.8-.11-.42-.13-.95-.3-1.64-.6-2.88-1.24-4.76-4.15-4.9-4.34-.15-.19-1.17-1.56-1.17-2.98 0-1.42.74-2.11 1-2.4.26-.29.57-.36.76-.36.19 0 .38 0 .55.01.18.01.41-.07.64.49.24.58.81 2 .88 2.15.07.15.11.32.02.51-.09.19-.14.31-.27.48-.14.17-.29.38-.41.51-.14.14-.28.29-.12.57.16.28.72 1.19 1.55 1.93 1.06.95 1.96 1.24 2.24 1.38.28.14.44.12.6-.07.16-.19.7-.82.89-1.1.19-.28.37-.23.63-.14.26.09 1.66.79 1.94.93.28.14.47.21.53.33.07.12.07.68-.17 1.36z"/></svg>
 </a>
-<script src="js/password-toggle.js?v=20261027"></script>
+<script src="js/password-toggle.js?v=20261210"></script>
 </body>
 </html>
